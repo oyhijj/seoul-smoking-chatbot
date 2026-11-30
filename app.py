@@ -1,3 +1,4 @@
+import time
 import streamlit as st
 import pandas as pd
 import folium
@@ -110,7 +111,7 @@ with col2:
                 st.markdown(msg["content"])
 
     # 질문 입력 처리
-    if prompt := st.chat_input("질문을 입력하세요 (예: 서울여자대학교 근처 흡연구역 어디 있어?)"):
+    if prompt := st.chat_input("질문을 입력하세요 (예: 태릉입구역 7번출구 근처 흡연구역 어디 있어?)"):
         st.session_state.messages.append({"role": "user", "content": prompt})
         with chat_container:
             with st.chat_message("user"):
@@ -162,7 +163,7 @@ with col2:
 너는 '서울시 흡연구역 및 금연구역 통합 안내 서비스'의 AI 어시스턴트다.
 반드시 아래 규칙을 지켜 답변하라:
 1. 제공된 [실외 흡연구역 목록]과 [금연구역 데이터]에 있는 사실만 정확히 안내하고, 데이터에 없는 장소를 지어내지 마라.
-2. 사용자가 특정 대학이나 역(예: 서울여자대학교) 근처를 물으면, 해당 자치구(예: 노원구)에 등록된 실외 흡연구역 목록을 안내하면서 질문한 장소와의 거리/위치 맥락을 친절히 설명하라.
+2. 사용자가 특정 대학이나 역(예: 서울여자대학교, 태릉입구역) 근처를 물으면, 해당 자치구(예: 노원구)에 등록된 실외 흡연구역 목록을 안내하면서 질문한 장소와의 거리/위치 맥락을 친절히 설명하라.
 3. 흡연구역 안내 시 '설치 위치'와 '시설 형태(폐쇄형/부분 개방형/완전 개방형)'를 함께 알려주어 올바른 장소 선택을 돕는다.
 4. 금연구역 안내 시 '금연구역 범위 상세(예: 출입구 10M 이내)'와 '위반 과태료'를 명확히 알려 간접흡연과 과태료 부과를 예방한다.
 5. 모든 답변의 맨 마지막 줄에는 반드시 다음 안내 문구를 덧붙여라:
@@ -170,12 +171,27 @@ with col2:
 """
             try:
                 client = genai.Client(api_key=api_key)
-                response = client.models.generate_content(
-                    model="gemini-3.8-flash",
-                    contents=f"참고 데이터:\n{context_text}\n\n사용자 질문: {prompt}",
-                    config=types.GenerateContentConfig(system_instruction=sys_instruction)
-                )
-                reply = response.text
+                reply = None
+                # 503 혼잡 시 1.5초 대기 후 재시도 및 예비 모델 자동 전환
+                candidate_models = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-2.5-flash-lite"]
+                for idx, model_name in enumerate(candidate_models):
+                    try:
+                        response = client.models.generate_content(
+                            model=model_name,
+                            contents=f"참고 데이터:\n{context_text}\n\n사용자 질문: {prompt}",
+                            config=types.GenerateContentConfig(system_instruction=sys_instruction)
+                        )
+                        reply = response.text
+                        break
+                    except Exception as inner_e:
+                        err_msg = str(inner_e)
+                        if "503" in err_msg or "429" in err_msg or "404" in err_msg:
+                            if idx < len(candidate_models) - 1:
+                                time.sleep(1.5)
+                                continue
+                        raise inner_e
+                if not reply:
+                    reply = "현재 AI 서버에 일시적으로 요청이 몰리고 있습니다. 5초 후 다시 질문해 주세요."
             except Exception as e:
                 reply = f"오류가 발생했습니다: {e}"
 
