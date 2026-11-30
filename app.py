@@ -172,8 +172,8 @@ with col2:
             try:
                 client = genai.Client(api_key=api_key)
                 reply = None
-                # 503 혼잡 시 1.5초 대기 후 재시도 및 예비 모델 자동 전환
-                candidate_models = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-2.5-flash-lite"]
+                # 503 혼잡 시 1.5초 대기 후 재시도 및 예비 모델(gemini-3.5-flash-lite) 자동 전환
+                candidate_models = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
                 for idx, model_name in enumerate(candidate_models):
                     try:
                         response = client.models.generate_content(
