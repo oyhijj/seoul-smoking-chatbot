@@ -6,11 +6,14 @@ from google import genai
 from google.genai import types
 
 # 1. 페이지 기본 설정
-st.set_page_config(page_title="서울시 흡연·금연구역 통합 안내 AI", layout="wide")
+st.set_page_config(
+    page_title="서울시 흡연·금연구역 통합 안내 AI",
+    layout="wide"
+)
 st.title("🚭 서울시 흡연구역 및 금연구역 통합 안내 서비스")
-st.caption("공공데이터 분석 시각화 및 생성형 AI 기반 맞춤형 장소·과태료 안내 챗봇")
+st.caption("공공데이터 기반 맞춤형 장소·과태료 안내 챗봇")
 
-# 2. 정제된 CSV 데이터 및 최종 HTML 지도 로드
+# 2. 데이터 및 최종 HTML 지도 로드
 @st.cache_data
 def load_data():
     smoke = pd.read_csv("smoke_clean.csv")
@@ -25,16 +28,21 @@ def load_map_html():
 smoke_df, nosmoke_df = load_data()
 map_html = load_map_html()
 
-# 3. 사이드바: API 키 입력 및 챗봇 기본 자치구 설정
+# 3. 사이드바 설정
 with st.sidebar:
     st.header("⚙️ 설정 및 지역 필터")
     try:
         default_key = st.secrets.get("GEMINI_API_KEY", "")
     except Exception:
         default_key = ""
-    api_key = st.text_input("Google Gemini API 키", value=default_key, type="password")
+    api_key = st.text_input(
+        "Google Gemini API 키",
+        value=default_key,
+        type="password"
+    )
     
-    gu_list = ["전체"] + sorted(list(set(smoke_df["자치구"].unique()) | set(nosmoke_df["자치구"].unique())))
+    gu_set = set(smoke_df["자치구"].unique()) | set(nosmoke_df["자치구"].unique())
+    gu_list = ["전체"] + sorted(list(gu_set))
     default_idx = gu_list.index("노원구") if "노원구" in gu_list else 0
     selected_gu = st.selectbox("챗봇 기본 조회 자치구", gu_list, index=default_idx)
     
@@ -42,10 +50,10 @@ with st.sidebar:
     st.info(
         "📌 **데이터 출처 및 한계 안내**\n"
         "- 서울 열린데이터광장 및 자치구 공공데이터 기반\n"
-        "- 일부 좌표 및 실내외 여부는 데이터 갱신 시점에 따라 실제 현장과 차이가 있을 수 있습니다."
+        "- 실제 현장 위치 및 운영 현황과 차이가 있을 수 있습니다."
     )
 
-# 4. 화면 분할 (좌측: 최종 통합 지도 HTML / 우측: AI 챗봇)
+# 4. 화면 분할 (좌측: 최종 통합 지도 / 우측: AI 챗봇)
 col1, col2 = st.columns([1.2, 1])
 
 with col1:
@@ -57,21 +65,23 @@ with col2:
     
     if "messages" not in st.session_state:
         welcome_msg = (
-            "안녕하세요! 서울시 공공데이터 기반 흡연·금연구역 안내 AI입니다. "
-            "좌측 통합 지도에서 위치를 직접 확인하거나, 궁금한 지역"
-            "(예: '서울여자대학교 근처 흡연구역 어디 있어?', '태릉입구역 주변 흡연구역 알려줘')을 물어보세요!"
+            "안녕하세요! 서울시 공공데이터 기반 "
+            "흡연·금연구역 안내 AI입니다. "
+            "좌측 지도에서 위치를 확인하거나, "
+            "궁금한 지역(예: '서울여자대학교 근처 흡연구역 어디 있어?')을 "
+            "물어보세요!"
         )
-        st.session_state.messages = [{"role": "assistant", "content": welcome_msg}]
+        st.session_state.messages = [
+            {"role": "assistant", "content": welcome_msg}
+        ]
 
-    # 대화 기록 출력
     chat_container = st.container(height=500)
     with chat_container:
         for msg in st.session_state.messages:
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
 
-    # 질문 입력 처리
-    if prompt := st.chat_input("질문을 입력하세요 (예: 태릉입구역 7번출구 근처 흡연구역 어디 있어?)"):
+    if prompt := st.chat_input("질문을 입력하세요 (예: 태릉입구역 7번출구 근처 흡연구역)"):
         st.session_state.messages.append({"role": "user", "content": prompt})
         with chat_container:
             with st.chat_message("user"):
@@ -104,15 +114,13 @@ with col2:
                     target_gu = mapped_gu
                     break
 
-            # 실제 CSV 데이터 검색(Retrieval)
             q_smoke = smoke_df if target_gu == "전체" else smoke_df[smoke_df["자치구"] == target_gu]
             q_nosmoke = nosmoke_df if target_gu == "전체" else nosmoke_df[nosmoke_df["자치구"] == target_gu]
             
             keywords = [w for w in prompt.replace("?", "").split() if len(w) >= 2]
-            matched_nosmoke = q_nosmoke[
-                q_nosmoke["금연구역명"].apply(lambda x: any(k in str(x) for k in keywords)) |
-                q_nosmoke["금연구역구분"].apply(lambda x: any(k in str(x) for k in keywords))
-            ].head(15)
+            cond1 = q_nosmoke["금연구역명"].apply(lambda x: any(k in str(x) for k in keywords))
+            cond2 = q_nosmoke["금연구역구분"].apply(lambda x: any(k in str(x) for k in keywords))
+            matched_nosmoke = q_nosmoke[cond1 | cond2].head(15)
             if matched_nosmoke.empty:
                 matched_nosmoke = q_nosmoke.head(15)
 
@@ -126,15 +134,58 @@ with col2:
                 f"1. 실외 흡연구역 목록 (총 {int(q_smoke['개소수'].sum())}개소):",
                 smoke_str,
                 "",
-                f"2. 관련 금연구역 데이터 샘플 (해당 지역 총 {len(q_nosmoke)}곳 중 일부):",
+                f"2. 관련 금연구역 데이터 샘플 (총 {len(q_nosmoke)}곳 중 일부):",
                 nosmoke_str
             ]
             context_text = "\n".join(context_lines)
 
             instruction_lines = [
-                "너는 '서울시 흡연구역 및 금연구역 통합 안내 서비스'의 AI 어시스턴트다.",
-                "반드시 아래 규칙을 지켜 답변하라:",
-                "1. 제공된 실외 흡연구역 목록과 금연구역 데이터에 있는 사실만 정확히 안내하고 없는 장소를 지어내지 마라.",
-                "2. 사용자가 특정 대학이나 역 근처를 물으면 해당 자치구에 등록된 실외 흡연구역 목록을 안내하면서 위치 맥락을 친절히 설명하라.",
-                "3. 흡연구역 안내 시 설치 위치와 시설 형태를 함께 알려주어 올바른 장소 선택을 돕는다.",
-                "4. 금연구역 안내 시 금연구역 범위 상세
+                "너는 서울시 흡연·금연구역 통합 안내 AI다.",
+                "아래 규칙을 지켜 답변하라:",
+                "1. 제공된 데이터에 있는 사실만 안내하고 없는 장소를 지어내지 마라.",
+                "2. 대학이나 역 근처를 물으면 해당 자치구 흡연구역을 위치 맥락과 함께 설명하라.",
+                "3. 흡연구역 안내 시 설치 위치와 시설 형태를 함께 알려주어라.",
+                "4. 금연구역 안내 시 금연구역 범위 상세와 위반 과태료를 명확히 알려주어라.",
+                "5. 모든 답변의 맨 마지막 줄에는 반드시 아래 문구를 덧붙여라:",
+                "※ 본 안내는 서울시 공공데이터를 기준으로 제공되며,",
+                "실제 현장 시설 위치 및 운영 현황과 차이가 있을 수 있습니다."
+            ]
+            sys_instruction = "\n".join(instruction_lines)
+
+            try:
+                client = genai.Client(api_key=api_key)
+                reply = None
+                candidate_models = [
+                    "gemini-3.8-flash",
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.8-flash",
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.8-flash"
+                ]
+                for idx, model_name in enumerate(candidate_models):
+                    try:
+                        response = client.models.generate_content(
+                            model=model_name,
+                            contents=f"참고 데이터:\n{context_text}\n\n사용자 질문: {prompt}",
+                            config=types.GenerateContentConfig(
+                                system_instruction=sys_instruction
+                            )
+                        )
+                        reply = response.text
+                        break
+                    except Exception as inner_e:
+                        err_msg = str(inner_e)
+                        if "503" in err_msg or "429" in err_msg or "404" in err_msg:
+                            if idx < len(candidate_models) - 1:
+                                time.sleep(2.0)
+                                continue
+                        raise inner_e
+                if not reply:
+                    reply = "현재 AI 서버에 요청이 몰리고 있습니다. 5초 후 다시 질문해 주세요."
+            except Exception as e:
+                reply = f"오류가 발생했습니다: {e}"
+
+        st.session_state.messages.append({"role": "assistant", "content": reply})
+        with chat_container:
+            with st.chat_message("assistant"):
+                st.markdown(reply)
