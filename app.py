@@ -1,9 +1,7 @@
 import time
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
-import folium
-from folium.plugins import MarkerCluster
-from streamlit_folium import st_folium
 from google import genai
 from google.genai import types
 
@@ -12,16 +10,22 @@ st.set_page_config(page_title="서울시 흡연·금연구역 통합 안내 AI",
 st.title("🚭 서울시 흡연구역 및 금연구역 통합 안내 서비스")
 st.caption("공공데이터 분석 시각화 및 생성형 AI 기반 맞춤형 장소·과태료 안내 챗봇")
 
-# 2. 정제된 CSV 데이터 로드 (캐싱으로 빠른 로딩)
+# 2. 정제된 CSV 데이터 및 최종 HTML 지도 로드
 @st.cache_data
 def load_data():
     smoke = pd.read_csv("smoke_clean.csv")
     nosmoke = pd.read_csv("nosmoke_clean.csv")
     return smoke, nosmoke
 
-smoke_df, nosmoke_df = load_data()
+@st.cache_data
+def load_map_html():
+    with open("서울시_흡연금연구역_최종지도.html", "r", encoding="utf-8") as f:
+        return f.read()
 
-# 3. 사이드바: API 키 입력 및 자치구 선택
+smoke_df, nosmoke_df = load_data()
+map_html = load_map_html()
+
+# 3. 사이드바: API 키 입력 및 챗봇 기본 자치구 설정
 with st.sidebar:
     st.header("⚙️ 설정 및 지역 필터")
     try:
@@ -31,80 +35,29 @@ with st.sidebar:
     api_key = st.text_input("Google Gemini API 키", value=default_key, type="password")
     
     gu_list = ["전체"] + sorted(list(set(smoke_df["자치구"].unique()) | set(nosmoke_df["자치구"].unique())))
-    selected_gu = st.selectbox("조회할 자치구 선택", gu_list, index=gu_list.index("노원구") if "노원구" in gu_list else 0)
+    selected_gu = st.selectbox("챗봇 기본 조회 자치구", gu_list, index=gu_list.index("노원구") if "노원구" in gu_list else 0)
     
     st.divider()
-    st.info("📌 **데이터 출처 및 한계 안내**\n- 서울 열린데이터광장 공공데이터 기반\n- 민간 시설 미포함 및 데이터 갱신 시점에 따라 실제 현장과 차이가 있을 수 있습니다.")
+    st.info("📌 **데이터 출처 및 한계 안내**\n- 서울 열린데이터광장 및 자치구 공공데이터 기반\n- 일부 좌표 및 실내외 여부는 데이터 갱신 시점에 따라 실제 현장과 차이가 있을 수 있습니다.")
 
-# 4. 선택 자치구 데이터 필터링
-if selected_gu == "전체":
-    f_smoke = smoke_df
-    f_nosmoke = nosmoke_df
-    center_lat, center_lng, zoom = 37.5665, 126.9780, 11
-else:
-    f_smoke = smoke_df[smoke_df["자치구"] == selected_gu]
-    f_nosmoke = nosmoke_df[nosmoke_df["자치구"] == selected_gu]
-    if not f_nosmoke.empty:
-        center_lat, center_lng, zoom = f_nosmoke["위도"].mean(), f_nosmoke["경도"].mean(), 13
-    elif not f_smoke.empty:
-        center_lat, center_lng, zoom = f_smoke["위도"].mean(), f_smoke["경도"].mean(), 13
-    else:
-        center_lat, center_lng, zoom = 37.5665, 126.9780, 12
-
-# 5. 화면 분할 (좌측: 통계 & Folium 지도 / 우측: AI 챗봇)
-col1, col2 = st.columns([1.1, 1])
+# 4. 화면 분할 (좌측: 첨부한 최종 통합 지도 HTML / 우측: AI 챗봇)
+col1, col2 = st.columns([1.2, 1])
 
 with col1:
-    st.subheader(f"📊 {selected_gu} 현황 및 위치 지도")
-    
-    # 요약 지표 카드
-    m1, m2, m3 = st.columns(3)
-    m1.metric("실외 흡연구역", f"{int(f_smoke['개소수'].sum())}개소")
-    m2.metric("지정 금연구역", f"{len(f_nosmoke):,}곳")
-    top_penalty = int(f_nosmoke["위반과태료"].mode()[0]) if not f_nosmoke.empty else 100000
-    m3.metric("주요 위반과태료", f"{top_penalty:,}원")
-
-    # 자치구별 흡연구역 비교 막대그래프
-    with st.expander("서울시 자치구별 흡연시설 분포 그래프 보기", expanded=False):
-        chart_data = smoke_df.groupby("자치구")["개소수"].sum().sort_values(ascending=False)
-        st.bar_chart(chart_data)
-
-    # Folium 지도 생성
-    m = folium.Map(location=[center_lat, center_lng], zoom_start=zoom)
-    
-    # 흡연구역 마커 (파란색)
-    for _, row in f_smoke.dropna(subset=["위도", "경도"]).iterrows():
-        folium.Marker(
-            location=[row["위도"], row["경도"]],
-            popup=f"<b>[흡연구역]</b> {row['설치 위치']}<br>형태: {row['시설 형태']}",
-            tooltip=f"흡연구역: {row['설치 위치']} ({row['시설 형태']})",
-            icon=folium.Icon(color="blue", icon="info-sign")
-        ).add_to(m)
-        
-    # 금연구역 마커 클러스터 (빨간색 - 데이터가 많으므로 클러스터링 적용)
-    cluster = MarkerCluster(name="금연구역").add_to(m)
-    sample_nosmoke = f_nosmoke.dropna(subset=["위도", "경도"]).head(500)
-    for _, row in sample_nosmoke.iterrows():
-        folium.Marker(
-            location=[row["위도"], row["경도"]],
-            popup=f"<b>[금연구역]</b> {row['금연구역명']}<br>범위: {row['금연구역범위상세']}<br>과태료: {row['위반과태료']:,}원",
-            tooltip=f"금연구역: {row['금연구역명']}",
-            icon=folium.Icon(color="red", icon="ban-circle")
-        ).add_to(cluster)
-        
-    st_folium(m, width="100%", height=430, returned_objects=[])
-    st.caption("🔵 파란색: 실외 흡연구역 | 🔴 빨간색(클러스터): 지정 금연구역")
+    st.subheader("🗺️ 서울시 흡연·금연구역 통합 지도")
+    # 첨부된 서울시_흡연금연구역_최종지도.html 렌더링
+    components.html(map_html, height=620, scrolling=False)
 
 with col2:
     st.subheader("💬 AI 흡연·금연구역 안내 챗봇")
     
     if "messages" not in st.session_state:
         st.session_state.messages = [
-            {"role": "assistant", "content": "안녕하세요! 서울시 공공데이터 기반 흡연·금연구역 안내 AI입니다. 좌측에서 자치구를 선택하거나 궁금한 지역(예: '서울여자대학교 근처 흡연구역 어디 있어?', '강남구 지하철역 금연구역 과태료 얼마야?')을 물어보세요!"}
+            {"role": "assistant", "content": "안녕하세요! 서울시 공공데이터 기반 흡연·금연구역 안내 AI입니다. 좌측 통합 지도에서 위치를 직접 확인하거나, 궁금한 지역(예: '서울여자대학교 근처 흡연구역 어디 있어?', '태릉입구역 주변 흡연구역 알려줘')을 물어보세요!"}
         ]
 
     # 대화 기록 출력
-    chat_container = st.container(height=420)
+    chat_container = st.container(height=500)
     with chat_container:
         for msg in st.session_state.messages:
             with st.chat_message(msg["role"]):
@@ -172,7 +125,6 @@ with col2:
             try:
                 client = genai.Client(api_key=api_key)
                 reply = None
-                # 503 혼잡 시 1.5초 대기 후 재시도 및 예비 모델(gemini-3.5-flash-lite) 자동 전환
                 candidate_models = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
                 for idx, model_name in enumerate(candidate_models):
                     try:
