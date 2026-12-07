@@ -125,7 +125,14 @@ with col2:
             try:
                 client = genai.Client(api_key=api_key)
                 reply = None
-                candidate_models = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+                # 기존 3회 -> 5회 시도로 확장
+candidate_models = [
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash"
+]
                 for idx, model_name in enumerate(candidate_models):
                     try:
                         response = client.models.generate_content(
