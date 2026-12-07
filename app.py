@@ -40,12 +40,11 @@ with st.sidebar:
     st.divider()
     st.info("📌 **데이터 출처 및 한계 안내**\n- 서울 열린데이터광장 및 자치구 공공데이터 기반\n- 일부 좌표 및 실내외 여부는 데이터 갱신 시점에 따라 실제 현장과 차이가 있을 수 있습니다.")
 
-# 4. 화면 분할 (좌측: 첨부한 최종 통합 지도 HTML / 우측: AI 챗봇)
+# 4. 화면 분할 (좌측: 최종 통합 지도 HTML / 우측: AI 챗봇)
 col1, col2 = st.columns([1.2, 1])
 
 with col1:
     st.subheader("🗺️ 서울시 흡연·금연구역 통합 지도")
-    # 첨부된 서울시_흡연금연구역_최종지도.html 렌더링
     components.html(map_html, height=620, scrolling=False)
 
 with col2:
@@ -73,7 +72,6 @@ with col2:
         if not api_key:
             reply = "⚠️ 좌측 사이드바에 **Google Gemini API 키**를 먼저 입력해 주세요."
         else:
-            # 주요 랜드마크/동 이름 -> 자치구 자동 매핑
             landmark_to_gu = {
                 "서울여대": "노원구", "서울여자대학교": "노원구", "화랑대": "노원구", "태릉입구": "노원구", "공릉": "노원구", "노원역": "노원구",
                 "홍대": "마포구", "연남": "마포구", "합정": "마포구", "신촌": "서대문구", "이대": "서대문구",
@@ -104,10 +102,19 @@ with col2:
             if matched_nosmoke.empty:
                 matched_nosmoke = q_nosmoke.head(15)
 
-            context_text = f"""
-[대상 지역: {target_gu}]
-1. 실외 흡연구역 목록 (총 {int(q_smoke['개소수'].sum())}개소):
-{q_smoke[['자치구', '설치 위치', '시설 형태']].to_string(index=False)}
+            smoke_cols = ["자치구", "설치 위치", "시설 형태"]
+            nosmoke_cols = ["자치구", "금연구역명", "금연구역범위상세", "금연구역구분", "위반과태료"]
+            smoke_str = q_smoke[smoke_cols].to_string(index=False)
+            nosmoke_str = matched_nosmoke[nosmoke_cols].to_string(index=False)
 
-2. 관련 금연구역 데이터 샘플 (해당 지역 총 {len(q_nosmoke)}곳 중 일부):
-{matched_nosmoke[['자치구', '금연구역명', '금연구역범위상세', '금연구역구분', '위반과
+            context_text = (
+                f"[대상 지역: {target_gu}]\n"
+                f"1. 실외 흡연구역 목록 (총 {int(q_smoke['개소수'].sum())}개소):\n{smoke_str}\n\n"
+                f"2. 관련 금연구역 데이터 샘플 (해당 지역 총 {len(q_nosmoke)}곳 중 일부):\n{nosmoke_str}"
+            )
+
+            sys_instruction = (
+                "너는 '서울시 흡연구역 및 금연구역 통합 안내 서비스'의 AI 어시스턴트다.\n"
+                "반드시 아래 규칙을 지켜 답변하라:\n"
+                "1. 제공된 [실외 흡연구역 목록]과 [금연구역 데이터]에 있는 사실만 정확히 안내하고, 데이터에 없는 장소를 지어내지 마라.\n"
+                "2. 사용자가
